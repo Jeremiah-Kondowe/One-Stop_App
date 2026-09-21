@@ -1,0 +1,8 @@
+.env
+.env.*
+One_Stop_Venv/
+venv/
+__pycache__/
+*.py[cod]
+node_modules/
+dist/
