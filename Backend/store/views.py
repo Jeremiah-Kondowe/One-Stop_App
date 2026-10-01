@@ -45,14 +45,30 @@ def logout_user(request):
     return Response({"message": "Logged out successfully"})
 
 class StoreViewSet(viewsets.ModelViewSet):
-    queryset = Store.objects.filter(is_active=True)
+    queryset = Store.objects.filter(is_active=True).order_by('-created_at')
     serializer_class = StoreSerializer
     permission_classes = [permissions.AllowAny]
 
 class ProductViewSet(viewsets.ModelViewSet):
-    queryset = Product.objects.filter(is_available=True)
+    queryset = Product.objects.filter(is_available=True).order_by('-created_at')
     serializer_class = ProductSerializer
     permission_classes = [permissions.AllowAny]
+
+    def get_queryset(self):
+        queryset = Product.objects.filter(is_available=True).order_by('-created_at')
+        search = self.request.query_params.get('store', None)
+        category = self.request.query_params.get('category', None)
+        store_id = self.request.query_params.get('store', None)
+
+        if search:
+            queryset = queryset.filter(Q(name__icontains=search) | Q(description__icontains=search))
+
+        if category:
+            queryset = queryset.filter(store__category__icontains=category)
+
+        if store_id:
+            queryset = queryset.filter(store_id=store_id)
+        return queryset
 
 @api_view(['GET'])
 def health_check(request):
