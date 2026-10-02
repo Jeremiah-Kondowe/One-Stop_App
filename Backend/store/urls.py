@@ -15,6 +15,6 @@ urlpatterns = [
     path('auth/login/', login_user, name='login'),
     path('auth/me/', get_current_user, name='current_user'),
     path('auth/logout/', logout_user, name='logout'),
-    path('orders/checkout/', checkout_cart, name='checkout')
+    path('orders/checkout/', checkout_cart, name='checkout'),
     path('', include(router.urls)),
 ]
