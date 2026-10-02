@@ -2,7 +2,10 @@ from rest_framework import viewsets, permissions, status
 from rest_framework.response import Response
 from rest_framework.decorators import api_view, permission_classes
 from django.contrib.auth import login, logout
-from .models import Store, Product, Wallet, User
+from django.db.models import Q
+from django.db import transaction
+from decimal import Decimal
+from .models import Store, Product, Wallet, WalletTransaction, CustomerOrder, StoreOrder, OrderItem, User
 from .serializers import (
     StoreSerializer, ProductSerializer, WalletSerializer, 
     UserSerializer, RegisterSerializer, LoginSerializer
@@ -56,21 +59,18 @@ class ProductViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         queryset = Product.objects.filter(is_available=True).order_by('-created_at')
-        search = self.request.query_params.get('store', None)
+        search = self.request.query_params.get('search', None)
         category = self.request.query_params.get('category', None)
         store_id = self.request.query_params.get('store', None)
 
         if search:
             queryset = queryset.filter(Q(name__icontains=search) | Q(description__icontains=search))
-
         if category:
             queryset = queryset.filter(store__category__icontains=category)
-
         if store_id:
             queryset = queryset.filter(store_id=store_id)
         return queryset
 
-    
     def create(self, request, *args, **kwargs):
         data = request.data.copy()
         if 'store' not in data or not data['store']:
@@ -85,18 +85,9 @@ class ProductViewSet(viewsets.ModelViewSet):
         self.perform_create(serializer)
         return Response(serializer.data, status=status.HTTP_201_CREATED)
 
-
-    # ==================== DIGITAL WALLET CHECKOUT ====================
 @api_view(['POST'])
 @permission_classes([permissions.AllowAny])
 def checkout_cart(request):
-    """
-    Simulated digital wallet checkout:
-    - Verifies items and stock
-    - Deducts from buyer wallet
-    - Credits vendor wallet
-    - Records WalletTransaction and CustomerOrder
-    """
     user_id = request.data.get('user_id')
     items = request.data.get('items', [])
     delivery_location = request.data.get('delivery_location', 'Hostel Room Delivery')
@@ -110,11 +101,9 @@ def checkout_cart(request):
     except User.DoesNotExist:
         return Response({"error": "User not found"}, status=status.HTTP_404_NOT_FOUND)
 
-    # Use atomic transaction to guarantee financial & stock integrity
     with transaction.atomic():
         wallet, _ = Wallet.objects.get_or_create(user=user, defaults={'balance': Decimal('500.00')})
 
-        # Calculate subtotal and verify stock
         subtotal = Decimal('0.00')
         order_items_to_create = []
 
@@ -139,7 +128,6 @@ def checkout_cart(request):
 
         grand_total = subtotal + delivery_fee
 
-        # Check digital wallet funds
         if wallet.balance < grand_total:
             return Response({
                 "error": f"Insufficient wallet balance. Total is ZMW {grand_total}, but your balance is ZMW {wallet.balance}."
@@ -177,7 +165,6 @@ def checkout_cart(request):
                 )
                 store_map[store.id] = store_order
 
-                # Credit Vendor Wallet
                 if store.owner:
                     vendor_wallet, _ = Wallet.objects.get_or_create(user=store.owner, defaults={'balance': Decimal('0.00')})
                     vendor_wallet.balance += item_data['total_price']
@@ -195,7 +182,6 @@ def checkout_cart(request):
                     vendor_wallet.balance += item_data['total_price']
                     vendor_wallet.save()
 
-            # Create OrderItem
             OrderItem.objects.create(
                 store_order=store_order,
                 product=item_data['product'],
@@ -203,7 +189,6 @@ def checkout_cart(request):
                 price=item_data['unit_price']
             )
 
-            # Reduce product stock in PostgreSQL
             item_data['product'].stock -= item_data['quantity']
             item_data['product'].save()
 
@@ -213,7 +198,6 @@ def checkout_cart(request):
             "grand_total": str(grand_total),
             "new_wallet_balance": str(wallet.balance)
         }, status=status.HTTP_201_CREATED)
-
 
 @api_view(['GET'])
 def health_check(request):

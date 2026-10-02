@@ -2,7 +2,7 @@ from django.urls import path, include
 from rest_framework.routers import DefaultRouter
 from .views import (
     StoreViewSet, ProductViewSet, health_check,
-    register_user, login_user, get_current_user, logout_user
+    register_user, login_user, get_current_user, logout_user, checkout_cart
 )
 
 router = DefaultRouter()
