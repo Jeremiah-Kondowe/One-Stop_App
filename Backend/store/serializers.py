@@ -7,29 +7,27 @@ class UserSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = User
-        fields = ['id', 'username', 'email', 'role', 'phone_number', 'wallet_balance']
+        fields = ['id', 'username', 'email', 'phone_number', 'role', 'wallet_balance']
 
     def get_wallet_balance(self, obj):
-        wallet = getattr(obj, 'wallet', None)
-        return str(wallet.balance) if wallet else "0.00"
+        wallet, _ = Wallet.objects.get_or_create(user=obj)
+        return str(wallet.balance)
 
 class RegisterSerializer(serializers.ModelSerializer):
     password = serializers.CharField(write_only=True, min_length=6)
 
     class Meta:
         model = User
-        fields = ['username', 'email', 'password', 'role', 'phone_number']
+        fields = ['id', 'username', 'email', 'phone_number', 'password', 'role']
 
     def create(self, validated_data):
         user = User.objects.create_user(
             username=validated_data['username'],
             email=validated_data.get('email', ''),
+            phone_number=validated_data.get('phone_number', ''),
             password=validated_data['password'],
-            role=validated_data.get('role', User.Role.CUSTOMER),
-            phone_number=validated_data.get('phone_number', '')
+            role=validated_data.get('role', User.Role.CUSTOMER)
         )
-        # Automatically provision a digital wallet with a 500.00 ZMW simulated starter balance
-        Wallet.objects.create(user=user, balance=500.00)
         return user
 
 class LoginSerializer(serializers.Serializer):
@@ -37,29 +35,64 @@ class LoginSerializer(serializers.Serializer):
     password = serializers.CharField(write_only=True)
 
     def validate(self, data):
-        user = authenticate(username=data.get('username'), password=data.get('password'))
-        if not user:
-            raise serializers.ValidationError("Invalid credentials. Please check username and password.")
+        username = data.get('username')
+        password = data.get('password')
+
+        if username and password:
+            user = authenticate(username=username, password=password)
+            if not user:
+                raise serializers.ValidationError("Invalid credentials. Please verify username and password.")
+        else:
+            raise serializers.ValidationError("Both username and password are required.")
+
         data['user'] = user
         return data
 
-class ProductSerializer(serializers.ModelSerializer):
-    store_name = serializers.CharField(source='store.name', read_only=True)
-
-    class Meta:
-        model = Product
-        fields = ['id', 'store', 'store_name', 'name', 'description', 'price', 'stock', 'image_url', 'is_available']
-
 class StoreSerializer(serializers.ModelSerializer):
-    products = ProductSerializer(many=True, read_only=True)
+    owner_username = serializers.ReadOnlyField(source='owner.username')
 
     class Meta:
         model = Store
-        fields = ['id', 'name', 'category', 'description', 'location', 'is_active', 'products']
+        fields = ['id', 'name', 'owner', 'owner_username', 'category', 'location', 'is_active', 'created_at']
+
+class ProductSerializer(serializers.ModelSerializer):
+    store_name = serializers.ReadOnlyField(source='store.name')
+
+    class Meta:
+        model = Product
+        fields = ['id', 'store', 'store_name', 'name', 'description', 'price', 'stock', 'image_url', 'is_available', 'created_at']
 
 class WalletSerializer(serializers.ModelSerializer):
-    username = serializers.CharField(source='user.username', read_only=True)
+    username = serializers.ReadOnlyField(source='user.username')
 
     class Meta:
         model = Wallet
-        fields = ['id', 'username', 'balance', 'updated_at']
+        fields = ['id', 'user', 'username', 'balance', 'updated_at']
+
+# ==================== ORDER SERIALIZERS (ITERATION 4 & 5) ====================
+class OrderItemSerializer(serializers.ModelSerializer):
+    product_name = serializers.ReadOnlyField(source='product.name')
+    image_url = serializers.ReadOnlyField(source='product.image_url')
+
+    class Meta:
+        model = OrderItem
+        fields = ['id', 'product_name', 'image_url', 'quantity', 'unit_price']
+
+class StoreOrderSerializer(serializers.ModelSerializer):
+    store_name = serializers.ReadOnlyField(source='store.name')
+    items = OrderItemSerializer(many=True, read_only=True)
+    customer_username = serializers.ReadOnlyField(source='customer_order.customer.username')
+    delivery_location = serializers.ReadOnlyField(source='customer_order.delivery_location')
+    created_at = serializers.DateTimeField(format="%Y-%m-%d %H:%M", read_only=True)
+
+    class Meta:
+        model = StoreOrder
+        fields = ['id', 'store', 'store_name', 'subtotal', 'status', 'customer_username', 'delivery_location', 'created_at', 'items']
+
+class CustomerOrderSerializer(serializers.ModelSerializer):
+    store_orders = StoreOrderSerializer(many=True, read_only=True)
+    created_at = serializers.DateTimeField(format="%Y-%m-%d %H:%M", read_only=True)
+
+    class Meta:
+        model = CustomerOrder
+        fields = ['id', 'total_amount', 'delivery_location', 'created_at', 'store_orders']

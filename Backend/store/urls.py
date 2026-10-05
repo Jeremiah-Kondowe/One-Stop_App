@@ -4,6 +4,7 @@ from .views import (
     StoreViewSet, ProductViewSet, health_check,
     register_user, login_user, get_current_user, logout_user, checkout_cart
 )
+from store import views
 
 router = DefaultRouter()
 router.register(r'stores', StoreViewSet)
@@ -16,5 +17,10 @@ urlpatterns = [
     path('auth/me/', get_current_user, name='current_user'),
     path('auth/logout/', logout_user, name='logout'),
     path('orders/checkout/', checkout_cart, name='checkout'),
+    path('orders/my-orders/', views.get_customer_orders, name='customer_orders'),
+    path('orders/vendor-orders/', views.get_vendor_orders, name='vendor_orders'),
+    path('orders/<int:pk>/update-status/',views.update_order_status, name='update_order_status'),
+    path('admin/analytics/', views.get_admin_analytics, name='admin_analytics'),
+    path('admin/stores/<int:pk>/toggle-status/',views.toggle_store_status, name='toggle_store_status'),
     path('', include(router.urls)),
 ]

@@ -3,7 +3,8 @@ import {
   ShoppingBag, Store, ShieldCheck, Wallet, ArrowRight, 
   UserCheck, Lock, Mail, Phone, User as UserIcon, Search, 
   Plus, Tag, CheckCircle2, LogOut, Package, MapPin, AlertCircle,
-  X, Trash2, CreditCard
+  X, Trash2, CreditCard, Clock, Truck, ChefHat, CheckCircle, RefreshCw,
+  BarChart3, Users, DollarSign, Activity, Power, ShieldAlert
 } from 'lucide-react';
 
 export default function App() {
@@ -11,7 +12,10 @@ export default function App() {
   const [isLogin, setIsLogin] = useState(true);
   const [role, setRole] = useState('CUSTOMER');
   
-  // Auth Form State
+  // Navigation Tabs: 'market' | 'orders' | 'admin'
+  const [activeTab, setActiveTab] = useState('market');
+
+  // Auth State
   const [authData, setAuthData] = useState({ username: '', email: '', phone_number: '', password: '' });
   const [authError, setAuthError] = useState(null);
   const [authLoading, setAuthLoading] = useState(false);
@@ -28,6 +32,14 @@ export default function App() {
   const [deliveryLocation, setDeliveryLocation] = useState('Africa 5, Room 15');
   const [isCheckingOut, setIsCheckingOut] = useState(false);
   const [orderSuccess, setOrderSuccess] = useState(null);
+
+  // Order & Delivery State
+  const [orders, setOrders] = useState([]);
+  const [loadingOrders, setLoadingOrders] = useState(false);
+
+  // Admin Analytics State
+  const [analytics, setAnalytics] = useState(null);
+  const [loadingAnalytics, setLoadingAnalytics] = useState(false);
 
   // New Product Modal for Sellers
   const [showAddModal, setShowAddModal] = useState(false);
@@ -52,19 +64,56 @@ export default function App() {
     }
   };
 
+  const fetchOrders = async () => {
+    if (!user) return;
+    setLoadingOrders(true);
+    try {
+      const url = user.role === 'STORE_OWNER'
+        ? `http://127.0.0.1:8000/api/orders/vendor-orders/?vendor_id=${user.id}`
+        : `http://127.0.0.1:8000/api/orders/my-orders/?user_id=${user.id}`;
+
+      const res = await fetch(url);
+      const data = await res.json();
+      setOrders(data);
+    } catch (err) {
+      console.error("Failed to fetch orders:", err);
+    } finally {
+      setLoadingOrders(false);
+    }
+  };
+
+  const fetchAnalytics = async () => {
+    setLoadingAnalytics(true);
+    try {
+      const res = await fetch('http://127.0.0.1:8000/api/admin/analytics/');
+      const data = await res.json();
+      setAnalytics(data);
+    } catch (err) {
+      console.error("Failed to load analytics:", err);
+    } finally {
+      setLoadingAnalytics(false);
+    }
+  };
+
   useEffect(() => {
     fetchMarketData();
   }, []);
 
-  // Logout Handler - Resets session, closes drawer, and empties cart
+  useEffect(() => {
+    if (user) {
+      if (activeTab === 'orders') fetchOrders();
+      if (activeTab === 'admin') fetchAnalytics();
+    }
+  }, [user, activeTab]);
+
   const handleLogout = () => {
     setUser(null);
     setCart([]);
     setIsCartOpen(false);
     setOrderSuccess(null);
+    setActiveTab('market');
   };
 
-  // Cart Functions
   const addToCart = (product) => {
     setCart(prev => {
       const existing = prev.find(item => item.id === product.id);
@@ -119,15 +168,42 @@ export default function App() {
         throw new Error(data.error || "Checkout failed");
       }
 
-      // Update user wallet balance on screen!
       setUser(prev => ({ ...prev, wallet_balance: data.new_wallet_balance }));
       setOrderSuccess(data);
       setCart([]);
-      fetchMarketData(); // refresh remaining stock
+      fetchMarketData();
+      if (activeTab === 'orders') fetchOrders();
     } catch (err) {
       alert(err.message);
     } finally {
       setIsCheckingOut(false);
+    }
+  };
+
+  const handleUpdateStatus = async (orderId, newStatus) => {
+    try {
+      const res = await fetch(`http://127.0.0.1:8000/api/orders/${orderId}/update-status/`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: newStatus })
+      });
+      if (!res.ok) throw new Error("Failed to update status");
+      fetchOrders();
+    } catch (err) {
+      alert(err.message);
+    }
+  };
+
+  const handleToggleStore = async (storeId) => {
+    try {
+      const res = await fetch(`http://127.0.0.1:8000/api/admin/stores/${storeId}/toggle-status/`, {
+        method: 'PATCH'
+      });
+      if (!res.ok) throw new Error("Failed to toggle store status");
+      fetchAnalytics();
+      fetchMarketData();
+    } catch (err) {
+      alert(err.message);
     }
   };
 
@@ -190,6 +266,22 @@ export default function App() {
            p.store_name?.toLowerCase().includes(searchTerm.toLowerCase());
   });
 
+  const getStatusBadge = (status) => {
+    switch (status) {
+      case 'PENDING':
+        return <span className="bg-amber-100 text-amber-800 text-[10px] font-bold px-2.5 py-1 rounded-full flex items-center gap-1"><Clock className="w-3 h-3" /> PENDING</span>;
+      case 'PREPARING':
+        return <span className="bg-blue-100 text-blue-800 text-[10px] font-bold px-2.5 py-1 rounded-full flex items-center gap-1"><ChefHat className="w-3 h-3" /> PREPARING</span>;
+      case 'DISPATCHED':
+      case 'READY_FOR_PICKUP':
+        return <span className="bg-purple-100 text-purple-800 text-[10px] font-bold px-2.5 py-1 rounded-full flex items-center gap-1"><Truck className="w-3 h-3" /> DISPATCHED</span>;
+      case 'DELIVERED':
+        return <span className="bg-emerald-100 text-emerald-800 text-[10px] font-bold px-2.5 py-1 rounded-full flex items-center gap-1"><CheckCircle className="w-3 h-3" /> DELIVERED</span>;
+      default:
+        return <span className="bg-slate-100 text-slate-800 text-[10px] font-bold px-2.5 py-1 rounded-full">{status}</span>;
+    }
+  };
+
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col justify-between">
       {/* Top Navigation */}
@@ -204,6 +296,38 @@ export default function App() {
               <p className="text-[11px] text-emerald-600 font-medium tracking-wide">Shop in Comfort ~ UNZA</p>
             </div>
           </div>
+
+          {/* Navigation Tabs (When Logged In) */}
+          {user && (
+            <div className="flex items-center bg-slate-100 p-1 rounded-xl">
+              <button
+                onClick={() => setActiveTab('market')}
+                className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition ${
+                  activeTab === 'market' ? 'bg-white text-emerald-700 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Marketplace
+              </button>
+              <button
+                onClick={() => setActiveTab('orders')}
+                className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition flex items-center gap-1.5 ${
+                  activeTab === 'orders' ? 'bg-white text-emerald-700 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Truck className="w-3.5 h-3.5" />
+                {user.role === 'STORE_OWNER' ? 'Order Fulfillment' : 'My Orders'}
+              </button>
+              <button
+                onClick={() => setActiveTab('admin')}
+                className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition flex items-center gap-1.5 ${
+                  activeTab === 'admin' ? 'bg-white text-emerald-700 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <BarChart3 className="w-3.5 h-3.5" />
+                Admin Analytics
+              </button>
+            </div>
+          )}
 
           <div className="flex items-center space-x-3">
             {user ? (
@@ -229,7 +353,6 @@ export default function App() {
                   </button>
                 </div>
 
-                {/* Cart Toggle Button (Only when logged in) */}
                 <button
                   onClick={() => setIsCartOpen(true)}
                   className="relative p-2.5 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-xl hover:bg-emerald-100 transition"
@@ -245,7 +368,7 @@ export default function App() {
               </>
             ) : (
               <div className="text-xs bg-slate-100 text-slate-600 px-3 py-1.5 rounded-full font-medium">
-                Academic Year 2026 • 
+                Final Year Project • UNZA 
               </div>
             )}
           </div>
@@ -256,7 +379,7 @@ export default function App() {
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 py-6">
         
         {!user ? (
-          /* ================= LOGIN & LANDING VIEW ================= */
+          /* ================= LANDING / LOGIN ================= */
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center py-6">
             <div className="lg:col-span-6 space-y-6">
               <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-emerald-50 text-emerald-700 text-xs font-semibold border border-emerald-200">
@@ -303,24 +426,33 @@ export default function App() {
                     <>
                       <div>
                         <label className="block text-xs font-semibold text-slate-600 mb-1.5">Select Account Role:</label>
-                        <div className="grid grid-cols-2 gap-2">
+                        <div className="grid grid-cols-3 gap-2">
                           <button
                             type="button"
                             onClick={() => setRole('CUSTOMER')}
-                            className={`py-2 px-3 text-xs font-medium rounded-lg border flex items-center justify-center gap-1.5 ${
+                            className={`py-2 px-2 text-xs font-medium rounded-lg border flex items-center justify-center gap-1 ${
                               role === 'CUSTOMER' ? 'bg-emerald-50 border-emerald-500 text-emerald-700' : 'bg-slate-50 text-slate-600'
                             }`}
                           >
-                            <ShoppingBag className="w-3.5 h-3.5" /> Buyer (Student)
+                            <ShoppingBag className="w-3.5 h-3.5" /> Buyer
                           </button>
                           <button
                             type="button"
                             onClick={() => setRole('STORE_OWNER')}
-                            className={`py-2 px-3 text-xs font-medium rounded-lg border flex items-center justify-center gap-1.5 ${
+                            className={`py-2 px-2 text-xs font-medium rounded-lg border flex items-center justify-center gap-1 ${
                               role === 'STORE_OWNER' ? 'bg-emerald-50 border-emerald-500 text-emerald-700' : 'bg-slate-50 text-slate-600'
                             }`}
                           >
-                            <Store className="w-3.5 h-3.5" /> Seller (Vendor)
+                            <Store className="w-3.5 h-3.5" /> Seller
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setRole('ADMIN')}
+                            className={`py-2 px-2 text-xs font-medium rounded-lg border flex items-center justify-center gap-1 ${
+                              role === 'ADMIN' ? 'bg-emerald-50 border-emerald-500 text-emerald-700' : 'bg-slate-50 text-slate-600'
+                            }`}
+                          >
+                            <ShieldAlert className="w-3.5 h-3.5" /> Admin
                           </button>
                         </div>
                       </div>
@@ -375,11 +507,260 @@ export default function App() {
               </div>
             </div>
           </div>
+        ) : activeTab === 'admin' ? (
+          /* ================= ADMIN ANALYTICS & GOVERNANCE ================= */
+          <div className="space-y-6">
+            <div className="flex justify-between items-center bg-white p-5 rounded-2xl border border-slate-200">
+              <div>
+                <h3 className="text-lg font-bold text-slate-900 flex items-center gap-2">
+                  <BarChart3 className="w-5 h-5 text-emerald-600" />
+                  UNZA Campus Commerce Analytics & Governance
+                </h3>
+                <p className="text-xs text-slate-500 mt-1">Platform KPIs, digital wallet audit trail, and campus store governance.</p>
+              </div>
+              <button
+                onClick={fetchAnalytics}
+                className="p-2 text-slate-500 hover:text-emerald-600 hover:bg-emerald-50 rounded-xl transition"
+                title="Refresh Analytics"
+              >
+                <RefreshCw className="w-4 h-4" />
+              </button>
+            </div>
+
+            {loadingAnalytics || !analytics ? (
+              <div className="text-center py-16 text-slate-400 text-xs">Loading analytics...</div>
+            ) : (
+              <div className="space-y-6">
+                {/* 4 KPI Cards */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                  <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+                    <div className="flex justify-between items-center text-slate-500">
+                      <span className="text-xs font-semibold uppercase">Total GMV</span>
+                      <DollarSign className="w-4 h-4 text-emerald-600" />
+                    </div>
+                    <p className="text-2xl font-extrabold text-slate-900 mt-2">ZMW {analytics.metrics.total_gmv}</p>
+                    <span className="text-[10px] text-emerald-600 font-medium">Processed volume</span>
+                  </div>
+
+                  <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+                    <div className="flex justify-between items-center text-slate-500">
+                      <span className="text-xs font-semibold uppercase">Platform Orders</span>
+                      <Package className="w-4 h-4 text-blue-600" />
+                    </div>
+                    <p className="text-2xl font-extrabold text-slate-900 mt-2">{analytics.metrics.total_orders}</p>
+                    <span className="text-[10px] text-blue-600 font-medium">{analytics.metrics.success_rate} completed</span>
+                  </div>
+
+                  <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+                    <div className="flex justify-between items-center text-slate-500">
+                      <span className="text-xs font-semibold uppercase">Active Stores</span>
+                      <Store className="w-4 h-4 text-purple-600" />
+                    </div>
+                    <p className="text-2xl font-extrabold text-slate-900 mt-2">{analytics.metrics.total_stores}</p>
+                    <span className="text-[10px] text-purple-600 font-medium">Bookstores & Tuckshops</span>
+                  </div>
+
+                  <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+                    <div className="flex justify-between items-center text-slate-500">
+                      <span className="text-xs font-semibold uppercase">Wallet Circulation</span>
+                      <Wallet className="w-4 h-4 text-amber-600" />
+                    </div>
+                    <p className="text-2xl font-extrabold text-slate-900 mt-2">ZMW {analytics.metrics.total_wallet_circulation}</p>
+                    <span className="text-[10px] text-amber-600 font-medium">Digital student float</span>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                  {/* Store Moderation List */}
+                  <div className="lg:col-span-7 bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4">
+                    <h4 className="font-bold text-sm text-slate-900 flex items-center gap-2">
+                      <Store className="w-4 h-4 text-emerald-600" />
+                      Store Governance & Moderation
+                    </h4>
+                    <div className="space-y-3">
+                      {analytics.stores?.map((st) => (
+                        <div key={st.id} className="flex items-center justify-between p-3.5 bg-slate-50 rounded-xl border border-slate-200">
+                          <div>
+                            <div className="flex items-center gap-2">
+                              <span className="font-bold text-xs text-slate-900">{st.name}</span>
+                              <span className={`text-[9px] font-bold px-2 py-0.5 rounded-full ${
+                                st.is_active ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'
+                              }`}>
+                                {st.is_active ? 'ACTIVE' : 'SUSPENDED'}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-slate-500 mt-0.5">
+                              Owner: @{st.owner} • {st.product_count} active product(s) • {st.location}
+                            </p>
+                          </div>
+                          <button
+                            onClick={() => handleToggleStore(st.id)}
+                            className={`p-2 rounded-lg text-xs font-semibold transition ${
+                              st.is_active ? 'bg-rose-50 text-rose-600 hover:bg-rose-100' : 'bg-emerald-50 text-emerald-600 hover:bg-emerald-100'
+                            }`}
+                            title={st.is_active ? 'Suspend Store' : 'Activate Store'}
+                          >
+                            <Power className="w-4 h-4" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Financial Audit Trail */}
+                  <div className="lg:col-span-5 bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4">
+                    <h4 className="font-bold text-sm text-slate-900 flex items-center gap-2">
+                      <Activity className="w-4 h-4 text-emerald-600" />
+                      Live Digital Wallet Audit Trail
+                    </h4>
+                    <div className="space-y-2">
+                      {analytics.recent_transactions?.map((tx) => (
+                        <div key={tx.id} className="flex justify-between items-center p-2.5 bg-slate-50 rounded-lg border text-xs">
+                          <div>
+                            <span className="font-semibold text-slate-800">@{tx.username}</span>
+                            <span className="text-[10px] text-slate-400 block font-mono">{tx.reference} • {tx.created_at}</span>
+                          </div>
+                          <span className={`font-mono font-bold ${
+                            tx.type === 'CREDIT' ? 'text-emerald-600' : 'text-rose-600'
+                          }`}>
+                            {tx.type === 'CREDIT' ? '+' : '-'} ZMW {tx.amount}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+              </div>
+            )}
+          </div>
+        ) : activeTab === 'orders' ? (
+          /* ================= ORDER TRACKING ================= */
+          <div className="space-y-6">
+            <div className="flex justify-between items-center bg-white p-5 rounded-2xl border border-slate-200">
+              <div>
+                <h3 className="text-lg font-bold text-slate-900 flex items-center gap-2">
+                  <Truck className="w-5 h-5 text-emerald-600" />
+                  {user.role === 'STORE_OWNER' ? 'Vendor Fulfillment & Dispatch' : 'Track Your Hostel Orders'}
+                </h3>
+                <p className="text-xs text-slate-500 mt-1">
+                  {user.role === 'STORE_OWNER' 
+                    ? 'Manage incoming campus orders and dispatch riders to hostels.' 
+                    : 'Real-time delivery progress straight from campus vendors to your room.'}
+                </p>
+              </div>
+              <button
+                onClick={fetchOrders}
+                className="p-2 text-slate-500 hover:text-emerald-600 hover:bg-emerald-50 rounded-xl transition"
+                title="Refresh Orders"
+              >
+                <RefreshCw className="w-4 h-4" />
+              </button>
+            </div>
+
+            {loadingOrders ? (
+              <div className="text-center py-16 text-slate-400 text-xs">Loading orders...</div>
+            ) : orders.length === 0 ? (
+              <div className="text-center py-16 bg-white rounded-2xl border border-slate-200 space-y-2">
+                <Package className="w-12 h-12 mx-auto stroke-1 text-slate-300" />
+                <h4 className="text-sm font-semibold text-slate-700">No active orders yet</h4>
+                <p className="text-xs text-slate-400">
+                  {user.role === 'STORE_OWNER' ? 'Orders placed for your store will appear here.' : 'Place an order in the marketplace to track its delivery!'}
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {orders.map((ord) => {
+                  const isStoreOrder = Boolean(ord.subtotal);
+                  const storeOrdersList = isStoreOrder ? [ord] : (ord.store_orders || []);
+
+                  return (
+                    <div key={ord.id} className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
+                      <div className="flex flex-col sm:flex-row justify-between sm:items-center border-b pb-3 gap-2">
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono font-bold text-sm text-slate-900">Order #{ord.id}</span>
+                            <span className="text-xs text-slate-400">• {ord.created_at}</span>
+                          </div>
+                          <p className="text-xs text-slate-500 mt-1 flex items-center gap-1">
+                            <MapPin className="w-3.5 h-3.5 text-emerald-600" /> Delivery: <span className="font-semibold text-slate-700">{ord.delivery_location}</span>
+                          </p>
+                        </div>
+                        <div className="text-right">
+                          <span className="text-[10px] text-slate-400 uppercase font-semibold">Total Paid</span>
+                          <p className="text-base font-extrabold text-emerald-700">
+                            ZMW {ord.total_amount || ord.subtotal}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="space-y-3">
+                        {storeOrdersList.map((so) => (
+                          <div key={so.id} className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-3">
+                            <div className="flex justify-between items-center">
+                              <div>
+                                <span className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                                  <Store className="w-3.5 h-3.5 text-emerald-600" /> {so.store_name}
+                                </span>
+                                {so.customer_username && (
+                                  <p className="text-[11px] text-slate-500 mt-0.5">Ordered by: @{so.customer_username}</p>
+                                )}
+                              </div>
+                              <div>{getStatusBadge(so.status)}</div>
+                            </div>
+
+                            <div className="flex flex-wrap gap-2 pt-1">
+                              {so.items?.map((item) => (
+                                <div key={item.id} className="bg-white border rounded-lg px-2.5 py-1 text-xs text-slate-700 flex items-center gap-2">
+                                  <span className="font-semibold">{item.quantity}x</span>
+                                  <span>{item.product_name}</span>
+                                  <span className="text-slate-400">@ ZMW {item.unit_price}</span>
+                                </div>
+                              ))}
+                            </div>
+
+                            {user.role === 'STORE_OWNER' && (
+                              <div className="pt-2 border-t flex flex-wrap gap-2 justify-end">
+                                {so.status === 'PENDING' && (
+                                  <button
+                                    onClick={() => handleUpdateStatus(so.id, 'PREPARING')}
+                                    className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs rounded-lg shadow-sm flex items-center gap-1"
+                                  >
+                                    <ChefHat className="w-3.5 h-3.5" /> Accept & Start Preparing
+                                  </button>
+                                )}
+                                {so.status === 'PREPARING' && (
+                                  <button
+                                    onClick={() => handleUpdateStatus(so.id, 'DISPATCHED')}
+                                    className="px-3 py-1.5 bg-purple-600 hover:bg-purple-700 text-white font-semibold text-xs rounded-lg shadow-sm flex items-center gap-1"
+                                  >
+                                    <Truck className="w-3.5 h-3.5" /> Dispatch with Campus Rider
+                                  </button>
+                                )}
+                                {so.status === 'DISPATCHED' && (
+                                  <button
+                                    onClick={() => handleUpdateStatus(so.id, 'DELIVERED')}
+                                    className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs rounded-lg shadow-sm flex items-center gap-1"
+                                  >
+                                    <CheckCircle className="w-3.5 h-3.5" /> Confirm Delivery to Room
+                                  </button>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         ) : (
-          /* ================= MARKETPLACE & STORE CATALOGUE ================= */
+          /* ================= MARKETPLACE ================= */
           <div className="space-y-6">
             
-            {/* Seller Action Bar */}
             {user.role === 'STORE_OWNER' && (
               <div className="bg-emerald-900 text-white rounded-2xl p-6 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
                 <div>
@@ -398,7 +779,6 @@ export default function App() {
               </div>
             )}
 
-            {/* Search & Stores Bar */}
             <div className="flex flex-col sm:flex-row justify-between items-center gap-4 bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
               <div className="relative w-full sm:w-96">
                 <Search className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
@@ -423,7 +803,6 @@ export default function App() {
               </div>
             </div>
 
-            {/* Products Grid */}
             <div>
               <div className="flex justify-between items-center mb-4">
                 <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
@@ -488,14 +867,13 @@ export default function App() {
 
       </main>
 
-      {/* ================= SHOPPING CART SLIDE-OVER DRAWER ================= */}
+      {/* Cart Drawer */}
       {isCartOpen && user && (
         <div className="fixed inset-0 z-50 overflow-hidden">
           <div className="absolute inset-0 bg-slate-900/40 backdrop-blur-sm" onClick={() => setIsCartOpen(false)} />
           <div className="fixed inset-y-0 right-0 max-w-full flex pl-10">
             <div className="w-screen max-w-md bg-white shadow-2xl flex flex-col">
               
-              {/* Cart Header */}
               <div className="p-5 border-b border-slate-200 flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <div className="bg-emerald-100 text-emerald-700 p-2 rounded-xl">
@@ -511,13 +889,12 @@ export default function App() {
                 </button>
               </div>
 
-              {/* Cart Item List */}
               <div className="flex-1 overflow-y-auto p-5 space-y-4">
                 {cart.length === 0 ? (
                   <div className="text-center py-16 text-slate-400 space-y-2">
                     <ShoppingBag className="w-12 h-12 mx-auto stroke-1 text-slate-300" />
                     <p className="text-sm font-medium">Your cart is empty</p>
-                    <p className="text-xs">Add items from bookstores or tuckshops above!</p>
+                    <p className="text-xs">Add items from bookstores,tuckshops or vendors above!</p>
                   </div>
                 ) : (
                   cart.map(item => (
@@ -536,7 +913,6 @@ export default function App() {
                           </button>
                         </div>
 
-                        {/* Qty Controls */}
                         <div className="flex items-center gap-2 mt-2">
                           <button 
                             onClick={() => updateCartQty(item.id, -1)}
@@ -558,10 +934,8 @@ export default function App() {
                 )}
               </div>
 
-              {/* Cart Footer / Checkout */}
               {cart.length > 0 && (
                 <div className="p-5 border-t border-slate-200 bg-slate-50 space-y-4">
-                  {/* Delivery Input */}
                   <div>
                     <label className="block text-[11px] font-semibold text-slate-600 mb-1 flex items-center gap-1">
                       <MapPin className="w-3.5 h-3.5 text-emerald-600" /> Delivery Campus Location:
@@ -575,7 +949,6 @@ export default function App() {
                     />
                   </div>
 
-                  {/* Pricing Breakdown */}
                   <div className="space-y-1.5 text-xs text-slate-600 border-t pt-2">
                     <div className="flex justify-between">
                       <span>Items Subtotal:</span>
@@ -591,7 +964,6 @@ export default function App() {
                     </div>
                   </div>
 
-                  {/* Checkout Button */}
                   <button
                     onClick={handleCheckout}
                     disabled={isCheckingOut}
@@ -635,12 +1007,20 @@ export default function App() {
               </div>
             </div>
 
-            <button
-              onClick={() => { setOrderSuccess(null); setIsCartOpen(false); }}
-              className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-xl shadow"
-            >
-              Continue Shopping
-            </button>
+            <div className="flex gap-2">
+              <button
+                onClick={() => { setOrderSuccess(null); setIsCartOpen(false); }}
+                className="flex-1 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-xl"
+              >
+                Close
+              </button>
+              <button
+                onClick={() => { setOrderSuccess(null); setIsCartOpen(false); setActiveTab('orders'); }}
+                className="flex-1 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-xl shadow"
+              >
+                Track Order
+              </button>
+            </div>
           </div>
         </div>
       )}

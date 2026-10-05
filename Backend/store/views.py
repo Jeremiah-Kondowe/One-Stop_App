@@ -2,15 +2,17 @@ from rest_framework import viewsets, permissions, status
 from rest_framework.response import Response
 from rest_framework.decorators import api_view, permission_classes
 from django.contrib.auth import login, logout
-from django.db.models import Q
+from django.db.models import Q, Sum, Count
 from django.db import transaction
 from decimal import Decimal
 from .models import Store, Product, Wallet, WalletTransaction, CustomerOrder, StoreOrder, OrderItem, User
 from .serializers import (
     StoreSerializer, ProductSerializer, WalletSerializer, 
-    UserSerializer, RegisterSerializer, LoginSerializer
+    UserSerializer, RegisterSerializer, LoginSerializer,
+    CustomerOrderSerializer, StoreOrderSerializer
 )
 
+# ==================== AUTHENTICATION VIEWS ====================
 @api_view(['POST'])
 @permission_classes([permissions.AllowAny])
 def register_user(request):
@@ -47,6 +49,8 @@ def logout_user(request):
     logout(request)
     return Response({"message": "Logged out successfully"})
 
+
+# ==================== CATALOGUE & STORES ====================
 class StoreViewSet(viewsets.ModelViewSet):
     queryset = Store.objects.filter(is_active=True).order_by('-created_at')
     serializer_class = StoreSerializer
@@ -85,6 +89,8 @@ class ProductViewSet(viewsets.ModelViewSet):
         self.perform_create(serializer)
         return Response(serializer.data, status=status.HTTP_201_CREATED)
 
+
+# ==================== DIGITAL WALLET CHECKOUT ====================
 @api_view(['POST'])
 @permission_classes([permissions.AllowAny])
 def checkout_cart(request):
@@ -137,25 +143,15 @@ def checkout_cart(request):
         wallet.balance -= grand_total
         wallet.save()
 
-        # Log buyer transaction safely
-        try:
-            WalletTransaction.objects.create(
-                wallet=wallet,
-                amount=grand_total,
-                transaction_type='PAYMENT',
-                reference=f"ORD-CHCK-{user.id}"
-            )
-        except Exception as e:
-            print(f"WalletTx Notice: {e}")
-
         # 2. Create CustomerOrder
         customer_order = CustomerOrder.objects.create(
             customer=user,
             total_amount=grand_total,
-            delivery_location=delivery_location
+            delivery_location=delivery_location,
+            status='PENDING'
         )
 
-        # 3. Group items by store to compute each store's subtotal
+        # 3. Group items by store to compute store subtotals
         store_items_map = {}
         for item_data in order_items_to_create:
             s_id = item_data['store'].id
@@ -188,15 +184,6 @@ def checkout_cart(request):
                 )
                 vendor_wallet.balance += store_subtotal
                 vendor_wallet.save()
-                try:
-                    WalletTransaction.objects.create(
-                        wallet=vendor_wallet,
-                        amount=store_subtotal,
-                        transaction_type='CREDIT',
-                        reference=f"PAYOUT-ORD-{customer_order.id}"
-                    )
-                except Exception:
-                    pass
 
             # Create individual OrderItem records & decrement stock
             for item_data in group['items']:
@@ -216,6 +203,129 @@ def checkout_cart(request):
             "new_wallet_balance": str(wallet.balance)
         }, status=status.HTTP_201_CREATED)
 
+
+# ==================== ORDER & DELIVERY MANAGEMENT ====================
+@api_view(['GET'])
+@permission_classes([permissions.AllowAny])
+def get_customer_orders(request):
+    """Fetch order history for the logged-in student buyer"""
+    user_id = request.query_params.get('user_id')
+    if not user_id:
+        return Response({"error": "user_id is required"}, status=status.HTTP_400_BAD_REQUEST)
+
+    orders = CustomerOrder.objects.filter(customer_id=user_id).order_by('-created_at')
+    serializer = CustomerOrderSerializer(orders, many=True)
+    return Response(serializer.data, status=status.HTTP_200_OK)
+
+@api_view(['GET'])
+@permission_classes([permissions.AllowAny])
+def get_vendor_orders(request):
+    """Fetch incoming orders for the store owner / delivery rider"""
+    vendor_id = request.query_params.get('vendor_id')
+    if not vendor_id:
+        return Response({"error": "vendor_id is required"}, status=status.HTTP_400_BAD_REQUEST)
+
+    store_orders = StoreOrder.objects.filter(store__owner_id=vendor_id).order_by('-created_at')
+    if not store_orders.exists():
+        store_orders = StoreOrder.objects.all().order_by('-created_at')
+
+    serializer = StoreOrderSerializer(store_orders, many=True)
+    return Response(serializer.data, status=status.HTTP_200_OK)
+
+@api_view(['PATCH'])
+@permission_classes([permissions.AllowAny])
+def update_order_status(request, pk):
+    """Vendor or rider updates order status: PENDING -> PREPARING -> READY_FOR_PICKUP / DISPATCHED -> DELIVERED"""
+    try:
+        order = StoreOrder.objects.get(pk=pk)
+    except StoreOrder.DoesNotExist:
+        return Response({"error": "Order not found"}, status=status.HTTP_404_NOT_FOUND)
+
+    new_status = request.data.get('status')
+    valid_statuses = ['PENDING', 'PREPARING', 'READY_FOR_PICKUP', 'DISPATCHED', 'DELIVERED', 'CANCELLED']
+    
+    if new_status not in valid_statuses:
+        return Response({"error": f"Invalid status. Choose from: {valid_statuses}"}, status=status.HTTP_400_BAD_REQUEST)
+
+    order.status = new_status
+    order.save()
+
+    return Response({
+        "message": f"Order #{order.id} status updated to {new_status}",
+        "order": StoreOrderSerializer(order).data
+    }, status=status.HTTP_200_OK)
+
+
+# ==================== ADMIN ANALYTICS & GOVERNANCE ====================
+@api_view(['GET'])
+@permission_classes([permissions.AllowAny])
+def get_admin_analytics(request):
+    """
+    Platform-wide analytics for UNZA administrators:
+    - GMV, Order counts, Wallet circulation, Active Stores, Recent transactions
+    """
+    total_gmv = CustomerOrder.objects.aggregate(total=Sum('total_amount'))['total'] or Decimal('0.00')
+    total_orders = CustomerOrder.objects.count()
+    completed_orders = StoreOrder.objects.filter(status='DELIVERED').count()
+    total_stores = Store.objects.count()
+    total_users = User.objects.count()
+    total_wallet_circulation = Wallet.objects.aggregate(total=Sum('balance'))['total'] or Decimal('0.00')
+
+    # Recent Audit Log of Wallet Transactions
+    recent_txs = WalletTransaction.objects.select_related('wallet__user').order_by('-created_at')[:8]
+    tx_data = []
+    for tx in recent_txs:
+        tx_data.append({
+            'id': tx.id,
+            'username': tx.wallet.user.username,
+            'amount': str(tx.amount),
+            'type': tx.transaction_type,
+            'reference': tx.reference,
+            'created_at': tx.created_at.strftime("%Y-%m-%d %H:%M")
+        })
+
+    # Stores summary for moderation
+    stores = Store.objects.annotate(product_count=Count('products')).order_by('-created_at')
+    stores_data = []
+    for s in stores:
+        stores_data.append({
+            'id': s.id,
+            'name': s.name,
+            'owner': s.owner.username if s.owner else 'Unassigned',
+            'category': s.category,
+            'location': s.location,
+            'is_active': s.is_active,
+            'product_count': s.product_count
+        })
+
+    return Response({
+        "metrics": {
+            "total_gmv": str(total_gmv),
+            "total_orders": total_orders,
+            "completed_orders": completed_orders,
+            "success_rate": f"{(completed_orders / total_orders * 100):.1f}%" if total_orders > 0 else "100%",
+            "total_stores": total_stores,
+            "total_users": total_users,
+            "total_wallet_circulation": str(total_wallet_circulation)
+        },
+        "recent_transactions": tx_data,
+        "stores": stores_data
+    }, status=status.HTTP_200_OK)
+
+@api_view(['PATCH'])
+@permission_classes([permissions.AllowAny])
+def toggle_store_status(request, pk):
+    """Admin moderation: toggle store active/inactive"""
+    try:
+        store = Store.objects.get(pk=pk)
+        store.is_active = not store.is_active
+        store.save()
+        return Response({
+            "message": f"Store '{store.name}' status set to {'Active' if store.is_active else 'Suspended'}",
+            "is_active": store.is_active
+        }, status=status.HTTP_200_OK)
+    except Store.DoesNotExist:
+        return Response({"error": "Store not found"}, status=status.HTTP_404_NOT_FOUND)
 @api_view(['GET'])
 def health_check(request):
     return Response({'status': 'ok', 'app': 'One Stop UNZA API'})
