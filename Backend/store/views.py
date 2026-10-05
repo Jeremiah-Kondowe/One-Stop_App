@@ -45,6 +45,112 @@ def get_current_user(request):
     return Response({"authenticated": False}, status=status.HTTP_401_UNAUTHORIZED)
 
 @api_view(['POST'])
+@permission_classes([permissions.AllowAny])
+def create_seller_store(request):
+    """Seller registers a new digital store on campus"""
+    owner_id = request.data.get('owner_id')
+    name = request.data.get('name')
+    category = request.data.get('category', 'General')
+    description = request.data.get('description', '')
+    location = request.data.get('location', 'UNZA Campus')
+
+    if not name or not owner_id:
+        return Response({"error": "Store name and owner ID are required"}, status=status.HTTP_400_BAD_REQUEST)
+
+    try:
+        owner = User.objects.get(id=owner_id)
+    except User.DoesNotExist:
+        return Response({"error": "Owner user not found"}, status=status.HTTP_404_NOT_FOUND)
+
+    store = Store.objects.create(
+        owner=owner,
+        name=name,
+        category=category,
+        description=description,
+        location=location,
+        is_active=True,
+        is_approved=False  # Requires Admin Approval!
+    )
+    return Response({
+        "message": "Store submitted for Admin review! It will appear publicly once approved.",
+        "store": StoreSerializer(store).data
+    }, status=status.HTTP_201_CREATED)
+
+@api_view(['PATCH'])
+@permission_classes([permissions.AllowAny])
+def approve_store(request, pk):
+    """Admin approves or rejects a pending store"""
+    try:
+        store = Store.objects.get(pk=pk)
+        action = request.data.get('action', 'approve')
+        if action == 'approve':
+            store.is_approved = True
+        else:
+            store.is_approved = False
+        store.save()
+        return Response({
+            "message": f"Store '{store.name}' {'Approved' if store.is_approved else 'Unapproved'} successfully",
+            "store": StoreSerializer(store).data
+        }, status=status.HTTP_200_OK)
+    except Store.DoesNotExist:
+        return Response({"error": "Store not found"}, status=status.HTTP_404_NOT_FOUND)
+
+
+# -------------------- MOCK DIGITAL WALLET MODAL OPERATIONS --------------------
+@api_view(['POST'])
+@permission_classes([permissions.AllowAny])
+def wallet_transaction(request):
+    """
+    Simulated digital wallet top-up / withdrawal:
+    - Deposit: simulates Airtel Money / MTN MoMo top-up
+    - Withdraw: simulates withdrawal to campus bank / mobile money
+    """
+    user_id = request.data.get('user_id')
+    action = request.data.get('action') # 'DEPOSIT' | 'WITHDRAW'
+    amount = Decimal(str(request.data.get('amount', '0.00')))
+
+    if amount <= 0:
+        return Response({"error": "Enter a valid amount greater than 0"}, status=status.HTTP_400_BAD_REQUEST)
+
+    try:
+        user = User.objects.get(id=user_id)
+        wallet, _ = Wallet.objects.get_or_create(user=user, defaults={'balance': Decimal('500.00')})
+    except User.DoesNotExist:
+        return Response({"error": "User not found"}, status=status.HTTP_404_NOT_FOUND)
+
+    with transaction.atomic():
+        if action == 'WITHDRAW':
+            if wallet.balance < amount:
+                return Response({
+                    "error": f"Insufficient funds. Balance is ZMW {wallet.balance}"
+                }, status=status.HTTP_400_BAD_REQUEST)
+            wallet.balance -= amount
+            tx_type = 'WITHDRAWAL'
+            ref = f"WD-MOMO-{user.id}"
+        elif action == 'DEPOSIT':
+            wallet.balance += amount
+            tx_type = 'DEPOSIT'
+            ref = f"DEP-MOMO-{user.id}"
+        else:
+            return Response({"error": "Invalid action. Use 'DEPOSIT' or 'WITHDRAW'"}, status=status.HTTP_400_BAD_REQUEST)
+
+        wallet.save()
+        try:
+            WalletTransaction.objects.create(
+                wallet=wallet,
+                amount=amount,
+                transaction_type=tx_type,
+                reference=ref
+            )
+        except Exception:
+            pass
+
+    return Response({
+        "message": f"Successfully processed {action.lower()} of ZMW {amount}!",
+        "new_balance": str(wallet.balance)
+    }, status=status.HTTP_200_OK)   
+
+@api_view(['POST'])
 def logout_user(request):
     logout(request)
     return Response({"message": "Logged out successfully"})
@@ -52,10 +158,25 @@ def logout_user(request):
 
 # ==================== CATALOGUE & STORES ====================
 class StoreViewSet(viewsets.ModelViewSet):
-    queryset = Store.objects.filter(is_active=True).order_by('-created_at')
+    queryset = Store.objects.all().order_by('-created_at')
     serializer_class = StoreSerializer
     permission_classes = [permissions.AllowAny]
 
+    def get_queryset(self):
+        user_id = self.request.query_params.get('owner_id')
+        include_all = self.request.query_params.get('all')  # for Admin
+
+        # If admin requests all, return all stores
+        if include_all:
+            return Store.objects.all().order_by('-created_at')
+        
+        # If seller requests their own stores:
+        if user_id:
+            return Store.objects.filter(owner_id=user_id).order_by('-created_at')
+
+        # Public buyers only see APPROVED and ACTIVE stores
+        return Store.objects.filter(is_active=True, is_approved=True).order_by('-created_at')
+    
 class ProductViewSet(viewsets.ModelViewSet):
     queryset = Product.objects.filter(is_available=True).order_by('-created_at')
     serializer_class = ProductSerializer
@@ -293,8 +414,10 @@ def get_admin_analytics(request):
             'name': s.name,
             'owner': s.owner.username if s.owner else 'Unassigned',
             'category': s.category,
+            'description': s.description,
             'location': s.location,
             'is_active': s.is_active,
+            'is_approved': s.is_approved,
             'product_count': s.product_count
         })
 

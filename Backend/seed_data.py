@@ -5,11 +5,55 @@ os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'backend.settings')
 django.setup()
 
 from store.models import User, Store, Product, Wallet
+from decimal import Decimal
 
 def seed():
     print("Loading UNZA Campus stores Sample Data...")
 
-    # 1. Create Demo Seller 1: UNZA Book & Stationery Mart
+     # 1. DEDICATED ADMIN ACCOUNT
+    admin_user, created = User.objects.get_or_create(
+        username="admin",
+        defaults={
+            "email": "admin@unza.zm",
+            "phone_number": "+260971000000",
+            "role": "ADMIN",
+            "is_staff": True,
+            "is_superuser": True
+        }
+    )
+    admin_user.set_password("admin1234")
+    admin_user.role = "ADMIN"
+    admin_user.save()
+    Wallet.objects.get_or_create(user=admin_user, defaults={"balance": Decimal("10000.00")})
+    print("Dedicated Admin Account created: username 'admin', password 'admin1234'")
+
+# SELLER ACCOUNT & APPROVED STORES
+    seller_user, _ = User.objects.get_or_create(
+        username="unza_gadgets",
+        defaults={
+            "email": "bookstore@unza.zm",
+            "phone_number": "+260977112233",
+            "role": "STORE_OWNER"
+        }
+    )
+    seller_user.set_password("pass1234")
+    seller_user.save()
+
+    store3, _ = Store.objects.get_or_create(
+        name="UNZA Inspector Gadget",
+        defaults={
+            "owner": seller_user,
+            "category": "Phones & Laptops",
+            "description": "Physical Store: Next to UNZA Kiss, Shop G003. Quality Gadgets and accessories.",
+            "location": "UNZA Main Campus, Library Building",
+            "is_active": True,
+            "is_approved": True
+        }
+    )
+    store3.is_approved = True
+    store3.save()
+    # 2. Create Demo Seller: UNZA Book & Stationery Mart
+
     seller1, _ = User.objects.get_or_create(
         username='unza_books',
         defaults={'email': 'books@unza.zm', 'role': User.Role.STORE_OWNER}
@@ -30,7 +74,7 @@ def seed():
         }
     )
 
-    # 2. Create Demo Seller 2: October Hostel Tuckshop & Fast Foods
+    # 2. Create Demo Seller: October Hostel Tuckshop & Fast Foods
     seller2, _ = User.objects.get_or_create(
         username='october_tuck',
         defaults={'email': 'tuckshop@unza.zm', 'role': User.Role.STORE_OWNER}

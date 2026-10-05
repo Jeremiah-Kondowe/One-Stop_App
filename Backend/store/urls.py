@@ -22,5 +22,8 @@ urlpatterns = [
     path('orders/<int:pk>/update-status/',views.update_order_status, name='update_order_status'),
     path('admin/analytics/', views.get_admin_analytics, name='admin_analytics'),
     path('admin/stores/<int:pk>/toggle-status/',views.toggle_store_status, name='toggle_store_status'),
+    path('stores/create-store/', views.create_seller_store, name='create_seller_store'),
+    path('admin/stores/<int:pk>/approve/', views.approve_store, name='approve_store'),
+    path('wallet/transact/', views.wallet_transaction, name='wallet_transact'),
     path('', include(router.urls)),
 ]

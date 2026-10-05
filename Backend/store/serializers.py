@@ -53,7 +53,7 @@ class StoreSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Store
-        fields = ['id', 'name', 'owner', 'owner_username', 'category', 'location', 'is_active', 'created_at']
+        fields = ['id', 'name', 'owner', 'owner_username', 'category','description', 'location', 'is_active', 'created_at']
 
 class ProductSerializer(serializers.ModelSerializer):
     store_name = serializers.ReadOnlyField(source='store.name')
