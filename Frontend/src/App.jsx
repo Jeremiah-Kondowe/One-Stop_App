@@ -22,10 +22,10 @@ export default function App() {
   const [searchTerm, setSearchTerm] = useState('');
   const [loadingMarket, setLoadingMarket] = useState(false);
 
-  // Iteration 3: Shopping Cart State
+  // Shopping Cart State
   const [cart, setCart] = useState([]);
   const [isCartOpen, setIsCartOpen] = useState(false);
-  const [deliveryLocation, setDeliveryLocation] = useState('October Hostel Block 3, Room 12');
+  const [deliveryLocation, setDeliveryLocation] = useState('Africa 5, Room 15');
   const [isCheckingOut, setIsCheckingOut] = useState(false);
   const [orderSuccess, setOrderSuccess] = useState(null);
 
@@ -55,6 +55,14 @@ export default function App() {
   useEffect(() => {
     fetchMarketData();
   }, []);
+
+  // Logout Handler - Resets session, closes drawer, and empties cart
+  const handleLogout = () => {
+    setUser(null);
+    setCart([]);
+    setIsCartOpen(false);
+    setOrderSuccess(null);
+  };
 
   // Cart Functions
   const addToCart = (product) => {
@@ -199,45 +207,47 @@ export default function App() {
 
           <div className="flex items-center space-x-3">
             {user ? (
-              <div className="flex items-center gap-3 bg-slate-100 py-1.5 px-3 rounded-full text-xs">
-                <div className="flex items-center gap-1.5 font-medium text-slate-700">
-                  <UserCheck className="w-3.5 h-3.5 text-emerald-600" />
-                  <span>{user.username}</span>
-                  <span className="bg-emerald-200 text-emerald-800 text-[10px] px-1.5 py-0.5 rounded-md uppercase font-semibold">
-                    {user.role}
-                  </span>
+              <>
+                <div className="flex items-center gap-3 bg-slate-100 py-1.5 px-3 rounded-full text-xs">
+                  <div className="flex items-center gap-1.5 font-medium text-slate-700">
+                    <UserCheck className="w-3.5 h-3.5 text-emerald-600" />
+                    <span>{user.username}</span>
+                    <span className="bg-emerald-200 text-emerald-800 text-[10px] px-1.5 py-0.5 rounded-md uppercase font-semibold">
+                      {user.role}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1 text-emerald-700 font-bold border-l pl-2 border-slate-300">
+                    <Wallet className="w-3.5 h-3.5" />
+                    <span>ZMW {user.wallet_balance || "500.00"}</span>
+                  </div>
+                  <button 
+                    onClick={handleLogout}
+                    className="text-slate-400 hover:text-rose-600 ml-1 transition"
+                    title="Logout"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                  </button>
                 </div>
-                <div className="flex items-center gap-1 text-emerald-700 font-bold border-l pl-2 border-slate-300">
-                  <Wallet className="w-3.5 h-3.5" />
-                  <span>ZMW {user.wallet_balance || "500.00"}</span>
-                </div>
-                <button 
-                  onClick={() => setUser(null)}
-                  className="text-slate-400 hover:text-rose-600 ml-1"
-                  title="Logout"
+
+                {/* Cart Toggle Button (Only when logged in) */}
+                <button
+                  onClick={() => setIsCartOpen(true)}
+                  className="relative p-2.5 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-xl hover:bg-emerald-100 transition"
+                  title="View Cart"
                 >
-                  <LogOut className="w-3.5 h-3.5" />
+                  <ShoppingBag className="w-5 h-5" />
+                  {cart.length > 0 && (
+                    <span className="absolute -top-1.5 -right-1.5 bg-emerald-600 text-white text-[10px] font-bold rounded-full w-5 h-5 flex items-center justify-center shadow">
+                      {cart.reduce((sum, item) => sum + item.quantity, 0)}
+                    </span>
+                  )}
                 </button>
-              </div>
+              </>
             ) : (
               <div className="text-xs bg-slate-100 text-slate-600 px-3 py-1.5 rounded-full font-medium">
                 Academic Year 2026 • 
               </div>
             )}
-
-            {/* Cart Toggle Button */}
-            <button
-              onClick={() => setIsCartOpen(true)}
-              className="relative p-2.5 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-xl hover:bg-emerald-100 transition"
-              title="View Cart"
-            >
-              <ShoppingBag className="w-5 h-5" />
-              {cart.length > 0 && (
-                <span className="absolute -top-1.5 -right-1.5 bg-emerald-600 text-white text-[10px] font-bold rounded-full w-5 h-5 flex items-center justify-center shadow">
-                  {cart.reduce((sum, item) => sum + item.quantity, 0)}
-                </span>
-              )}
-            </button>
           </div>
         </div>
       </header>
@@ -478,8 +488,8 @@ export default function App() {
 
       </main>
 
-      {/* ================= CART SLIDE-OVER DRAWER ================= */}
-      {isCartOpen && (
+      {/* ================= SHOPPING CART SLIDE-OVER DRAWER ================= */}
+      {isCartOpen && user && (
         <div className="fixed inset-0 z-50 overflow-hidden">
           <div className="absolute inset-0 bg-slate-900/40 backdrop-blur-sm" onClick={() => setIsCartOpen(false)} />
           <div className="fixed inset-y-0 right-0 max-w-full flex pl-10">
@@ -507,7 +517,7 @@ export default function App() {
                   <div className="text-center py-16 text-slate-400 space-y-2">
                     <ShoppingBag className="w-12 h-12 mx-auto stroke-1 text-slate-300" />
                     <p className="text-sm font-medium">Your cart is empty</p>
-                    <p className="text-xs">Add items from stores or tuckshops above!</p>
+                    <p className="text-xs">Add items from bookstores or tuckshops above!</p>
                   </div>
                 ) : (
                   cart.map(item => (
@@ -560,7 +570,7 @@ export default function App() {
                       type="text" 
                       value={deliveryLocation}
                       onChange={(e) => setDeliveryLocation(e.target.value)}
-                      placeholder="e.g. Africa 5 Room 15 or Goma Lakes(pick up delivery!)"
+                      placeholder="e.g. October 3 Room 12 or Africa 5"
                       className="w-full text-xs px-3 py-2 border rounded-xl bg-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
                     />
                   </div>
@@ -607,7 +617,7 @@ export default function App() {
             </div>
             <div>
               <h3 className="text-lg font-bold text-slate-900">Order Placed Successfully!</h3>
-              <p className="text-xs text-slate-500 mt-1">Cashless payment completed.</p>
+              <p className="text-xs text-slate-500 mt-1">Simulated cashless payment completed.</p>
             </div>
 
             <div className="bg-slate-50 p-4 rounded-xl text-left text-xs space-y-2 border border-slate-200">
