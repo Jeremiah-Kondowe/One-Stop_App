@@ -221,7 +221,7 @@ export default function App() {
               </div>
             ) : (
               <div className="text-xs bg-slate-100 text-slate-600 px-3 py-1.5 rounded-full font-medium">
-                Academic Year 2026 • Iteration 3
+                Academic Year 2026 • 
               </div>
             )}
 

@@ -79,6 +79,7 @@ class CustomerOrder(models.Model):
     delivery_location = models.CharField(max_length=255)
     phone_contact = models.CharField(max_length=50)
     created_at = models.DateTimeField(auto_now_add=True)
+    status = models.CharField(max_length=20, default='PENDING')
 
     def __str__(self):
         return f"Order #{self.id} by {self.customer.username}"

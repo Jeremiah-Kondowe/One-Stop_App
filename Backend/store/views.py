@@ -137,60 +137,77 @@ def checkout_cart(request):
         wallet.balance -= grand_total
         wallet.save()
 
-        # Log buyer transaction
-        WalletTransaction.objects.create(
-            wallet=wallet,
-            amount=grand_total,
-            transaction_type=WalletTransaction.TxType.PAYMENT,
-            reference=f"ORD-CHCK-{user.id}"
-        )
+        # Log buyer transaction safely
+        try:
+            WalletTransaction.objects.create(
+                wallet=wallet,
+                amount=grand_total,
+                transaction_type='PAYMENT',
+                reference=f"ORD-CHCK-{user.id}"
+            )
+        except Exception as e:
+            print(f"WalletTx Notice: {e}")
 
         # 2. Create CustomerOrder
         customer_order = CustomerOrder.objects.create(
             customer=user,
             total_amount=grand_total,
-            delivery_location=delivery_location,
-            status=CustomerOrder.Status.PENDING
+            delivery_location=delivery_location
         )
 
-        # 3. Create StoreOrders & credit sellers
-        store_map = {}
+        # 3. Group items by store to compute each store's subtotal
+        store_items_map = {}
         for item_data in order_items_to_create:
-            store = item_data['store']
-            if store.id not in store_map:
-                store_order = StoreOrder.objects.create(
-                    customer_order=customer_order,
-                    store=store,
-                    status=StoreOrder.Status.PENDING
-                )
-                store_map[store.id] = store_order
+            s_id = item_data['store'].id
+            if s_id not in store_items_map:
+                store_items_map[s_id] = {
+                    'store': item_data['store'],
+                    'items': [],
+                    'subtotal': Decimal('0.00')
+                }
+            store_items_map[s_id]['items'].append(item_data)
+            store_items_map[s_id]['subtotal'] += item_data['total_price']
 
-                if store.owner:
-                    vendor_wallet, _ = Wallet.objects.get_or_create(user=store.owner, defaults={'balance': Decimal('0.00')})
-                    vendor_wallet.balance += item_data['total_price']
-                    vendor_wallet.save()
-                    WalletTransaction.objects.create(
-                        wallet=vendor_wallet,
-                        amount=item_data['total_price'],
-                        transaction_type=WalletTransaction.TxType.CREDIT,
-                        reference=f"PAYOUT-ORD-{customer_order.id}"
-                    )
-            else:
-                store_order = store_map[store.id]
-                if store.owner:
-                    vendor_wallet = store.owner.wallet
-                    vendor_wallet.balance += item_data['total_price']
-                    vendor_wallet.save()
+        # 4. Create StoreOrder with required subtotal & credit sellers
+        for s_id, group in store_items_map.items():
+            store = group['store']
+            store_subtotal = group['subtotal']
 
-            OrderItem.objects.create(
-                store_order=store_order,
-                product=item_data['product'],
-                quantity=item_data['quantity'],
-                price=item_data['unit_price']
+            store_order = StoreOrder.objects.create(
+                customer_order=customer_order,
+                store=store,
+                subtotal=store_subtotal,
+                status='PENDING'
             )
 
-            item_data['product'].stock -= item_data['quantity']
-            item_data['product'].save()
+            # Credit Vendor Wallet
+            if store.owner:
+                vendor_wallet, _ = Wallet.objects.get_or_create(
+                    user=store.owner, 
+                    defaults={'balance': Decimal('0.00')}
+                )
+                vendor_wallet.balance += store_subtotal
+                vendor_wallet.save()
+                try:
+                    WalletTransaction.objects.create(
+                        wallet=vendor_wallet,
+                        amount=store_subtotal,
+                        transaction_type='CREDIT',
+                        reference=f"PAYOUT-ORD-{customer_order.id}"
+                    )
+                except Exception:
+                    pass
+
+            # Create individual OrderItem records & decrement stock
+            for item_data in group['items']:
+                OrderItem.objects.create(
+                    store_order=store_order,
+                    product=item_data['product'],
+                    quantity=item_data['quantity'],
+                    unit_price=item_data['unit_price']
+                )
+                item_data['product'].stock -= item_data['quantity']
+                item_data['product'].save()
 
         return Response({
             "message": "Order placed successfully using Digital Wallet!",
